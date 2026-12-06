@@ -1,4 +1,4 @@
-"""Janela principal integrando Quarto 2D (com Caderno), Interesses, Chat e popups do PC/TV."""
+"""Janela principal integrando Quarto 2D (com Caderno pessoal), Interesses, Chat e popups do PC/TV."""
 
 import threading
 import time
@@ -56,7 +56,7 @@ class FoxAppWindow:
         state = FoxState(name=name.strip(), email=email.strip())
         self.memory.save_state(state)
         self.memory.add_thought(
-            f"Olá! Eu sou {state.name}. Meu cérebro e meu caderno acabaram de ser criados!",
+            f"Olá! Eu sou {state.name}. Meu caderno acabou de ser aberto pela primeira vez!",
             kind="caderno",
             source="Caderno",
         )
@@ -143,14 +143,13 @@ class FoxAppWindow:
         )
         self.room.pack()
 
-        # ---------- Coluna Direita: Abas (Interesses e Chat — sem aba de Pensamentos) ----------
+        # ---------- Coluna Direita: Abas (Chat e Interesses) ----------
         right = tk.Frame(container, bg="#111827")
         right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
         notebook = ttk.Notebook(right)
         notebook.pack(fill=tk.BOTH, expand=True)
 
-        # Aba 1: Chat e Comandos
         tab_chat = tk.Frame(notebook, bg="#1f2937")
         notebook.add(tab_chat, text="Conversar / Mandar Fazer")
         self.txt_chat = tk.Text(
@@ -189,7 +188,6 @@ class FoxAppWindow:
             cursor="hand2",
         ).pack(side=tk.LEFT)
 
-        # Aba 2: Interesses Emergentes
         tab_interests = tk.Frame(notebook, bg="#1f2937")
         notebook.add(tab_interests, text="Interesses (Cérebro)")
         self.txt_interests = tk.Text(
@@ -236,7 +234,6 @@ class FoxAppWindow:
         self.lbl_energy.config(text=f"{int(self.state.energy)}%")
 
     def _refresh_panels(self) -> None:
-        # Interesses
         interests = self.memory.get_top_interests(limit=20)
         self.txt_interests.config(state=tk.NORMAL)
         self.txt_interests.delete("1.0", tk.END)
@@ -256,7 +253,6 @@ class FoxAppWindow:
                 )
         self.txt_interests.config(state=tk.DISABLED)
 
-        # Chat
         history = self.memory.get_chat_history(limit=50)
         self.txt_chat.config(state=tk.NORMAL)
         self.txt_chat.delete("1.0", tk.END)
@@ -291,14 +287,15 @@ class FoxAppWindow:
         messagebox.showinfo("Navegador da Raposa", msg)
 
     def _open_notebook_window(self) -> None:
+        """Exibe apenas as anotações que o próprio George escreveu no Caderno."""
         win = tk.Toplevel(self.root)
-        win.title(f"Caderno de {self.state.name} — Ideias & Dia a Dia")
+        win.title(f"Caderno de {self.state.name} — Anotações Pessoais")
         win.geometry("620x460")
         win.configure(bg="#1c1917")
 
         tk.Label(
             win,
-            text=f"Anotações, ideias e descobertas de {self.state.name}",
+            text=f"O que {self.state.name} escreveu no próprio caderno",
             bg="#1c1917",
             fg="#fde68a",
             font=("Segoe UI", 11, "bold"),
@@ -313,14 +310,20 @@ class FoxAppWindow:
             padx=12,
             pady=12,
         )
-        entries = self.memory.get_recent_thoughts(limit=80)
-        if not entries:
-            box.insert("1.0", "O caderno ainda está em branco...")
+        all_items = self.memory.get_recent_thoughts(limit=200)
+        notebook_entries = [item for item in all_items if item["kind"] == "caderno"]
+
+        if not notebook_entries:
+            box.insert(
+                "1.0",
+                "O caderno ainda está em branco...\n"
+                f"Quando {self.state.name} for até o caderno (ou você pedir 'vá até seu caderno'), "
+                "as anotações pessoais dele vão aparecer aqui.",
+            )
         else:
-            for item in entries:
-                tag = item["kind"].upper()
-                src = f" ({item['source']})" if item["source"] else ""
-                box.insert(tk.END, f"[{item['created_at']}] [{tag}]{src}\n{item['content']}\n\n")
+            for item in notebook_entries:
+                box.insert(tk.END, f"[{item['created_at']}]\n{item['content']}\n\n")
+
         box.config(state=tk.DISABLED)
         box.pack(fill=tk.BOTH, expand=True, padx=14, pady=(0, 14))
 
