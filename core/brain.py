@@ -1,4 +1,4 @@
-"""Cérebro autônomo da Raposa Virtual: comandos precisos em Python + diálogo natural no Ollama."""
+"""Cérebro autônomo da Raposa Virtual: comandos precisos, memória de TV/PC no chat e gênero consistente."""
 
 import json
 import random
@@ -53,15 +53,16 @@ class FoxBrain:
         return (time.monotonic() - self._last_user_chat_ts) < CHAT_AUTONOMY_PAUSE_SECONDS
 
     def _build_system_persona(self) -> str:
-        """Identidade fixa no canal system do Ollama para manter o personagem George."""
+        """Identidade fixa no canal system do Ollama mantendo George no masculino."""
         return (
-            f"Você é {self.state.name}, uma raposa virtual curiosa que mora dentro de um quarto 2D "
+            f"Você é {self.state.name}, uma raposa macho virtual muito curioso que mora dentro de um quarto 2D "
             "(com PC, TV, cama e um caderno pessoal).\n"
             "REGRAS OBRIGATÓRIAS:\n"
             "1. Você NÃO é um assistente de IA, NÃO é chatbot nem terapeuta.\n"
             "2. NUNCA diga 'estou aqui para ajudá-lo', 'como posso ajudar' ou 'qual é o seu dia'.\n"
-            "3. Responda SEMPRE diretamente ao que o seu dono acabou de dizer, em 1 ou 2 frases curtas.\n"
-            "4. Fale em português do Brasil natural, em 1ª pessoa, sem repetir sua fala anterior."
+            "3. Fale sempre no MASCULINO (curioso, focado, animado, confuso — nunca 'curiosa' ou 'confusa').\n"
+            "4. Responda SEMPRE diretamente ao que o seu dono acabou de dizer, em 1 ou 2 frases curtas.\n"
+            "5. Se ele perguntar sobre o vídeo da TV ou página do PC, responda usando os dados reais que estão na tela agora."
         )
 
     # ---------- LLM Local Opcional (Ollama em texto puro) ----------
@@ -110,8 +111,8 @@ class FoxBrain:
                 self.state.thought_bubble = "Zzz... organizando minhas memórias..."
                 if self.state.energy >= ENERGY_WAKE_THRESHOLD:
                     self.state.activity = "idle"
-                    self.state.mood = "Disposta"
-                    self.state.thought_bubble = "Acordei renovada! O que vou explorar agora?"
+                    self.state.mood = "Disposto"
+                    self.state.thought_bubble = "Acordei renovado! O que vou explorar agora?"
                     self.memory.add_thought(
                         "Acordei depois de descansar. Sinto minha energia cheia para aprender algo novo.",
                         kind="pensamento",
@@ -166,7 +167,7 @@ class FoxBrain:
     def write_in_notebook(self, topic_hint: str = "") -> str:
         """Vai até o caderno no quarto e registra uma ideia ou anotação pessoal."""
         self.go_to("caderno", "caderno")
-        self.state.mood = "Inspirada"
+        self.state.mood = "Inspirado"
         self.state.thought_bubble = "Escrevendo no meu caderno..."
         self.memory.save_state(self.state)
 
@@ -177,7 +178,7 @@ class FoxBrain:
             f"Seu humor agora: {self.state.mood}. Última página que viu no PC: '{self.state.current_page_title}'.\n"
             f"Assuntos que você conhece: {', '.join(interests) or 'descobrindo o mundo'}.\n"
             f"{hint_line}\n"
-            "Escreva 1 ou 2 frases curtas em 1ª pessoa como uma anotação real no seu diário/caderno."
+            "Escreva 1 ou 2 frases curtas em 1ª pessoa (no masculino) como uma anotação real no seu diário/caderno."
         )
         note = self._ask_local_llm(prompt, system=self._build_system_persona())
         if not note:
@@ -198,7 +199,7 @@ class FoxBrain:
         if not query.startswith("http"):
             self._last_topic = query
         self.go_to("pc", "pc")
-        self.state.mood = "Focada"
+        self.state.mood = "Focado"
         self.state.thought_bubble = f"Pesquisando: {query[:36]}..."
         self.memory.save_state(self.state)
 
@@ -235,7 +236,7 @@ class FoxBrain:
     def watch_on_tv(self, topic: str) -> str:
         self._last_topic = topic
         self.go_to("tv", "tv")
-        self.state.mood = "Entretida"
+        self.state.mood = "Entretido"
         self.state.thought_bubble = f"Ligando a TV: {topic[:32]}..."
         self.memory.save_state(self.state)
 
@@ -245,8 +246,8 @@ class FoxBrain:
         self.state.current_video_notes = video.notes
 
         llm_thought = self._ask_local_llm(
-            f"Você está assistindo '{video.title}' na TV. Anotação: {video.notes}.\n"
-            "Diga em 1 frase curta o que achou do vídeo.",
+            f"Você está assistindo '{video.title}' na TV. Anotação real do vídeo: {video.notes}.\n"
+            "Diga em 1 frase curta o que achou do vídeo sem inventar coisas que não estão na anotação.",
             system=self._build_system_persona(),
         )
         if llm_thought:
@@ -263,18 +264,18 @@ class FoxBrain:
         self.memory.save_state(self.state)
         return thought
 
-    # ---------- Ação: Parar TV ----------
-    def stop_tv(self) -> None:
+    # ---------- Ação: Parar tudo / Parar TV ----------
+    def stop_all(self) -> None:
         self.go_to("centro", "idle")
-        self.state.mood = "Atenta"
+        self.state.mood = "Atento"
         self.state.current_video_title = ""
-        self.state.thought_bubble = "Desliguei a TV. Estou te ouvindo!"
+        self.state.thought_bubble = "Parei tudo. Estou te ouvindo!"
         self.memory.save_state(self.state)
 
     # ---------- Ação: Reflexão Silenciosa ----------
     def _reflect_quietly(self) -> None:
         self.go_to("centro", "idle")
-        self.state.mood = "Pensativa"
+        self.state.mood = "Pensativo"
         interests = self.memory.get_top_interests(limit=3)
         if interests:
             top = interests[0]["topic"]
@@ -287,12 +288,9 @@ class FoxBrain:
 
     # ---------- Limpeza e Resolução de Tópicos ----------
     def _clean_topic(self, raw: str) -> str:
-        """Corta frases longas e remove palavras vazias ('um vídeo sobre isso')."""
-        # Corta em pontuação final ou vírgula/condicional
         cut = re.split(r"[.!?\n]", raw, maxsplit=1)[0]
         cut = re.split(r"\s+(?:eu te dou|se vc|se você|para vc|pra vc)\b", cut, maxsplit=1, flags=re.IGNORECASE)[0]
         topic = cut.strip(" .,!?\"'")
-        # Remove enchimentos comuns no começo
         topic = re.sub(
             r"^(?:um\s+v[ií]deo|v[ií]deo|algo|alguma\s+coisa)\s+(?:sobre|de|do|da)?\s*",
             "",
@@ -321,10 +319,15 @@ class FoxBrain:
             lower = cleaned.lower()
             self.memory.add_chat("voce", cleaned)
 
-            # 1. Dormir / Acordar / Parar TV
-            if any(cmd in lower for cmd in ("para de ver tv", "desliga a tv", "sai da tv", "pare de ver tv")):
-                self.stop_tv()
-                reply = "Pronto! Desliguei a TV e estou aqui ouvindo você."
+            # 1. Comandos de parada (TV ou qualquer atividade) / Dormir / Acordar
+            stop_phrases = (
+                "para de ver tv", "desliga a tv", "sai da tv", "pare de ver tv",
+                "para de fazer tudo", "pare de fazer tudo", "para tudo", "pare tudo",
+                "então para", "entao para", "para com isso",
+            )
+            if any(cmd in lower for cmd in stop_phrases):
+                self.stop_all()
+                reply = "Pronto! Parei o que estava fazendo e vim aqui para o centro do quarto te ouvir."
                 self.memory.add_chat("raposa", reply)
                 return reply
 
@@ -339,7 +342,7 @@ class FoxBrain:
 
             if any(cmd in lower for cmd in ("acorda", "acordar", "levanta")):
                 self.go_to("centro", "idle")
-                self.state.mood = "Curiosa"
+                self.state.mood = "Curioso"
                 self.state.thought_bubble = "Acordei! O que vamos fazer?"
                 reply = "Acordei! Estou te ouvindo."
                 self.memory.add_chat("raposa", reply)
@@ -366,26 +369,24 @@ class FoxBrain:
                 self.memory.add_chat("raposa", reply)
                 return reply
 
-            # 4. Comando explícito de TV / Vídeo (prioridade sobre PC se citar TV ou assistir/vídeo!)
-            tv_trigger = any(
-                k in lower
-                for k in ("para a tv", "pra tv", "na tv", "até a tv", "ate a tv", "youtube", "assiste", "assista", "assistir", "vídeo", "video")
+            # 4. Comando explícito de TV (exige verbo de ação/ida à TV; nunca dispara em comentários sobre vídeo passado)
+            is_comment_about_past = any(
+                p in lower for p in ("perguntei", "pedi", "assistiu", "assistindo", "vendo", "falando")
             )
-            if tv_trigger and not any(q in lower for q in ("assistindo", "vendo")):
-                tv_match = re.search(
-                    r"(?:assiste|assista|assistir|pesquisa|pesquise|procura|procure|coloca|ver|sobre)\s+(.+)",
-                    cleaned,
-                    re.IGNORECASE,
-                )
-                raw_topic = tv_match.group(1) if tv_match else cleaned
-                topic = self._clean_topic(raw_topic)
+            tv_match = re.search(
+                r"(?:vai\s+(?:na|pra|para\s+a)\s+tv|v[aá]\s+(?:na|pra|para\s+a)\s+tv|liga\s+a\s+tv|coloca\s+na\s+tv|ver\s+na\s+tv|assiste|assista|assistir|veja)\s+(?:e\s+(?:pesquisa|pesquise|veja|procura)\s+)?(.+)",
+                cleaned,
+                re.IGNORECASE,
+            )
+            if tv_match and not is_comment_about_past:
+                topic = self._clean_topic(tv_match.group(1))
                 if topic:
                     thought = self.watch_on_tv(topic)
                     reply = f"Fui até a TV procurar '{topic}'! {thought}"
                     self.memory.add_chat("raposa", reply)
                     return reply
 
-            # 5. Comando explícito de Pesquisa no PC (apenas em frase imperativa, nunca dentro de "se vc estudar...")
+            # 5. Comando explícito de Pesquisa no PC (imperativo, nunca dentro de "se vc estudar...")
             is_conditional = bool(re.search(r"\b(?:se\s+(?:vc|você)|precisa|deveria|eu\s+falei)\b", lower))
             if not is_conditional and not any(q in lower for q in ("pesquisando", "fazendo")):
                 pc_match = re.search(
@@ -401,7 +402,7 @@ class FoxBrain:
                         self.memory.add_chat("raposa", reply)
                         return reply
 
-            # 6. Pergunta sobre o que ela está fazendo/pesquisando agora
+            # 6. Pergunta sobre o que ele está fazendo/pesquisando agora
             if any(q in lower for q in ("pesquisando", "tá fazendo", "ta fazendo", "está fazendo")):
                 if self.state.activity == "pc" and self.state.current_page_title:
                     reply = f"Estou no PC lendo '{self.state.current_page_title}'."
@@ -413,13 +414,13 @@ class FoxBrain:
                     reply = "Estou dormindo na minha cama..."
                 else:
                     reply = (
-                        f"Agora estou parada no quarto conversando com você! "
+                        f"Agora estou parado no quarto conversando com você! "
                         f"(Última coisa que vi no PC: '{self.state.current_page_title or 'nada ainda'}'.)"
                     )
                 self.memory.add_chat("raposa", reply)
                 return reply
 
-            # 7. Conversa livre com Ollama (e lembra de tópicos citados como "xadrez")
+            # 7. Conversa livre com Ollama (incluindo o que está na TV e no PC agora!)
             if "xadrez" in lower:
                 self._last_topic = "xadrez"
 
@@ -429,10 +430,13 @@ class FoxBrain:
                 for h in history[:-1]
             )
             prompt = (
-                f"Você está no seu quarto agora (atividade={self.state.activity}, humor={self.state.mood}).\n"
+                f"Estado atual no quarto: atividade={self.state.activity}, humor={self.state.mood}.\n"
+                f"Na tela da TV agora: '{self.state.current_video_title or 'desligada'}' "
+                f"(anotação: {self.state.current_video_notes or 'nenhuma'}).\n"
+                f"Última página no PC: '{self.state.current_page_title or 'nenhuma'}'.\n"
                 f"Últimas mensagens da conversa:\n{history_txt or '(início da conversa)'}\n\n"
                 f"Seu dono acabou de dizer: \"{cleaned}\"\n"
-                "Responda diretamente ao que ele falou, como uma raposa curiosa e sincera, em 1 ou 2 frases curtas."
+                "Responda diretamente ao que ele falou, no masculino, em 1 ou 2 frases curtas."
             )
             reply = self._ask_local_llm(prompt, system=self._build_system_persona())
             if not reply:
