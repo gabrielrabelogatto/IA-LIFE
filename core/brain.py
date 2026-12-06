@@ -1,4 +1,4 @@
-"""Cérebro autônomo da Raposa Virtual: comandos determinísticos em Python + conversa natural no Ollama."""
+"""Cérebro autônomo da Raposa Virtual: comandos precisos em Python + diálogo natural no Ollama."""
 
 import json
 import random
@@ -44,6 +44,7 @@ class FoxBrain:
         self.tv = FoxTV()
         self._lock = threading.Lock()
         self._last_user_chat_ts: float = 0.0
+        self._last_topic: str = ""
 
     def is_chat_paused(self) -> bool:
         """Retorna True se o usuário conversou recentemente e a autonomia está pausada."""
@@ -59,13 +60,13 @@ class FoxBrain:
             "REGRAS OBRIGATÓRIAS:\n"
             "1. Você NÃO é um assistente de IA, NÃO é chatbot nem terapeuta.\n"
             "2. NUNCA diga 'estou aqui para ajudá-lo', 'como posso ajudar' ou 'qual é o seu dia'.\n"
-            "3. Responda SEMPRE diretamente ao que o seu dono/criador acabou de dizer, em 1 ou 2 frases curtas.\n"
+            "3. Responda SEMPRE diretamente ao que o seu dono acabou de dizer, em 1 ou 2 frases curtas.\n"
             "4. Fale em português do Brasil natural, em 1ª pessoa, sem repetir sua fala anterior."
         )
 
     # ---------- LLM Local Opcional (Ollama em texto puro) ----------
     def _ask_local_llm(self, prompt: str, system: Optional[str] = None) -> Optional[str]:
-        """Chama o Ollama local em modo texto (mais natural e fiel no modelo 3B)."""
+        """Chama o Ollama local em modo texto."""
         body: Dict[str, object] = {
             "model": OLLAMA_MODEL,
             "prompt": prompt,
@@ -194,6 +195,8 @@ class FoxBrain:
 
     # ---------- Ação: Pesquisar no PC ----------
     def research_on_pc(self, query: str) -> str:
+        if not query.startswith("http"):
+            self._last_topic = query
         self.go_to("pc", "pc")
         self.state.mood = "Focada"
         self.state.thought_bubble = f"Pesquisando: {query[:36]}..."
@@ -230,6 +233,7 @@ class FoxBrain:
 
     # ---------- Ação: Assistir na TV ----------
     def watch_on_tv(self, topic: str) -> str:
+        self._last_topic = topic
         self.go_to("tv", "tv")
         self.state.mood = "Entretida"
         self.state.thought_bubble = f"Ligando a TV: {topic[:32]}..."
@@ -281,20 +285,33 @@ class FoxBrain:
         self.memory.add_thought(msg, kind="pensamento", source="reflexao")
         self.memory.save_state(self.state)
 
-    # ---------- Extração Determinística de Comandos ----------
-    @staticmethod
-    def _extract_topic_after(pattern: str, text: str) -> str:
-        match = re.search(pattern, text, re.IGNORECASE)
-        if not match:
-            return ""
-        topic = match.group(1).strip(" .,!?\"'")
-        # Remove conectivos iniciais comuns em português ("sobre ", "o ", "a ", "de ")
+    # ---------- Limpeza e Resolução de Tópicos ----------
+    def _clean_topic(self, raw: str) -> str:
+        """Corta frases longas e remove palavras vazias ('um vídeo sobre isso')."""
+        # Corta em pontuação final ou vírgula/condicional
+        cut = re.split(r"[.!?\n]", raw, maxsplit=1)[0]
+        cut = re.split(r"\s+(?:eu te dou|se vc|se você|para vc|pra vc)\b", cut, maxsplit=1, flags=re.IGNORECASE)[0]
+        topic = cut.strip(" .,!?\"'")
+        # Remove enchimentos comuns no começo
+        topic = re.sub(
+            r"^(?:um\s+v[ií]deo|v[ií]deo|algo|alguma\s+coisa)\s+(?:sobre|de|do|da)?\s*",
+            "",
+            topic,
+            flags=re.IGNORECASE,
+        )
         topic = re.sub(r"^(?:sobre|acerca de|de|o|a|os|as|um|uma)\s+", "", topic, flags=re.IGNORECASE)
-        return topic.strip(" .,!?\"'")
+        topic = topic.strip(" .,!?\"'")
+
+        if topic.lower() in ("isso", "disso", "nisso", "ele", "ela", ""):
+            if self._last_topic:
+                return self._last_topic
+            if self.state.current_page_title:
+                return self.state.current_page_title
+        return topic
 
     # ---------- Conversa e Execução Direta de Comandos ----------
     def handle_user_message(self, text: str) -> str:
-        """Executa comandos diretamente em Python e usa o Ollama apenas para conversar naturalmente."""
+        """Executa comandos imperativos reais e usa o Ollama para conversar naturalmente."""
         cleaned = text.strip()
         if not cleaned:
             return ""
@@ -340,7 +357,8 @@ class FoxBrain:
 
             # 3. Comando explícito: Ir ao Caderno / Anotar
             if any(word in lower for word in ("caderno", "anota", "anote", "diário", "diario")):
-                hint = self._extract_topic_after(r"(?:caderno|anota|anote|escreve|escreva)\s+(?:sobre\s+)?(.+)", cleaned)
+                match = re.search(r"(?:caderno|anota|anote|escreve|escreva)\s+(.+)", cleaned, re.IGNORECASE)
+                hint = self._clean_topic(match.group(1)) if match else ""
                 if hint.lower() in ("nele", "ai", "aí", "algo", "alguma coisa"):
                     hint = ""
                 note = self.write_in_notebook(hint)
@@ -348,37 +366,43 @@ class FoxBrain:
                 self.memory.add_chat("raposa", reply)
                 return reply
 
-            # 4. Comando explícito: TV / YouTube
-            if any(word in lower for word in ("assiste", "assista", "assistir", "na tv", "youtube")):
-                topic = self._extract_topic_after(
-                    r"(?:assiste|assista|assistir|coloca na tv|ver na tv|na tv|youtube)\s+(.+)",
+            # 4. Comando explícito de TV / Vídeo (prioridade sobre PC se citar TV ou assistir/vídeo!)
+            tv_trigger = any(
+                k in lower
+                for k in ("para a tv", "pra tv", "na tv", "até a tv", "ate a tv", "youtube", "assiste", "assista", "assistir", "vídeo", "video")
+            )
+            if tv_trigger and not any(q in lower for q in ("assistindo", "vendo")):
+                tv_match = re.search(
+                    r"(?:assiste|assista|assistir|pesquisa|pesquise|procura|procure|coloca|ver|sobre)\s+(.+)",
                     cleaned,
+                    re.IGNORECASE,
                 )
+                raw_topic = tv_match.group(1) if tv_match else cleaned
+                topic = self._clean_topic(raw_topic)
                 if topic:
                     thought = self.watch_on_tv(topic)
                     reply = f"Fui até a TV procurar '{topic}'! {thought}"
                     self.memory.add_chat("raposa", reply)
                     return reply
 
-            # 5. Comando explícito: Pesquisar / Estudar / Aprender no PC
-            # Ignora perguntas como "oq vc ta pesquisando?"
-            if not any(q in lower for q in ("pesquisando", "fazendo", "vendo", "assistindo")):
-                pc_topic = self._extract_topic_after(
-                    r"(?:pesquisa|pesquise|pesquisar|estuda|estude|estudar|aprende|aprenda|aprender|busca|busque)\s+(.+)",
+            # 5. Comando explícito de Pesquisa no PC (apenas em frase imperativa, nunca dentro de "se vc estudar...")
+            is_conditional = bool(re.search(r"\b(?:se\s+(?:vc|você)|precisa|deveria|eu\s+falei)\b", lower))
+            if not is_conditional and not any(q in lower for q in ("pesquisando", "fazendo")):
+                pc_match = re.search(
+                    r"(?:^|(?:ok|cara|george|então|entao|vai|vá|pc|computador)[,\s]+)(?:pesquisa|pesquise|pesquisar|procura|procure|busca|busque|estuda|estude|aprende|aprenda)\s+(.+)",
                     cleaned,
+                    re.IGNORECASE,
                 )
-                if pc_topic:
-                    if pc_topic.lower() in ("isso", "sobre isso", "ai", "aí"):
-                        # Pega o assunto da última fala anterior do chat
-                        prev = self.memory.get_chat_history(limit=4)
-                        pc_topic = prev[-2]["message"] if len(prev) >= 2 else pc_topic
-                    conclusion = self.research_on_pc(pc_topic)
-                    reply = f"Fui até o PC pesquisar '{pc_topic}'. {conclusion}"
-                    self.memory.add_chat("raposa", reply)
-                    return reply
+                if pc_match:
+                    topic = self._clean_topic(pc_match.group(1))
+                    if topic:
+                        conclusion = self.research_on_pc(topic)
+                        reply = f"Fui até o PC pesquisar '{topic}'. {conclusion}"
+                        self.memory.add_chat("raposa", reply)
+                        return reply
 
             # 6. Pergunta sobre o que ela está fazendo/pesquisando agora
-            if any(q in lower for q in ("oq vc ta pesquisando", "o que você está pesquisando", "o que vc esta pesquisando", "o que você tá pesquisando", "oq vc ta fazendo", "o que está fazendo")):
+            if any(q in lower for q in ("pesquisando", "tá fazendo", "ta fazendo", "está fazendo")):
                 if self.state.activity == "pc" and self.state.current_page_title:
                     reply = f"Estou no PC lendo '{self.state.current_page_title}'."
                 elif self.state.activity == "tv" and self.state.current_video_title:
@@ -390,12 +414,15 @@ class FoxBrain:
                 else:
                     reply = (
                         f"Agora estou parada no quarto conversando com você! "
-                        f"(Minha última leitura no PC foi '{self.state.current_page_title or 'nenhuma ainda'}'.)"
+                        f"(Última coisa que vi no PC: '{self.state.current_page_title or 'nada ainda'}'.)"
                     )
                 self.memory.add_chat("raposa", reply)
                 return reply
 
-            # 7. Conversa livre com Ollama em texto puro (sem JSON e sem jogar pensamentos aleatórios)
+            # 7. Conversa livre com Ollama (e lembra de tópicos citados como "xadrez")
+            if "xadrez" in lower:
+                self._last_topic = "xadrez"
+
             history = self.memory.get_chat_history(limit=6)
             history_txt = "\n".join(
                 f"{'Dono' if h['sender'] == 'voce' else self.state.name}: {h['message']}"
