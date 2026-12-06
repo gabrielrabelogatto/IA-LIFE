@@ -1,11 +1,13 @@
-"""Módulo do PC: pesquisa autônoma na web, leitura de artigos e abertura do navegador."""
+"""Módulo do PC: pesquisa autônoma na web, leitura de URLs diretas e abertura do navegador."""
 
 from dataclasses import dataclass
 from typing import List
+import json
+import re
+import threading
 import urllib.parse
 import urllib.request
 import webbrowser
-import re
 
 from bs4 import BeautifulSoup
 
@@ -27,7 +29,7 @@ class ResearchResult:
 
 
 class FoxBrowser:
-    """Permite que a raposa pesquise na internet e abra páginas reais quando você clica no PC."""
+    """Permite que a raposa pesquise na internet, leia URLs diretas e abra páginas reais."""
 
     def __init__(self) -> None:
         self.profile_dir = BROWSER_PROFILE_DIR
@@ -49,6 +51,9 @@ class FoxBrowser:
             "fazer", "feito", "apenas", "assim", "entao", "então", "outro", "outra",
             "todos", "todas", "cada", "mesmo", "mesma", "parte", "mundo", "historia",
             "história", "artigo", "wikipedia", "wikipédia", "google", "pesquisa",
+            "dicio", "dicionario", "dicionário", "significado", "sinonimos", "sinônimos",
+            "online", "pagina", "página", "site", "oficial", "exemplos", "consegue",
+            "longa", "palavra", "palavras", "portugues", "português",
         }
         words = re.findall(r"[a-zA-ZáéíóúâêôãõçÁÉÍÓÚÂÊÔÃÕÇ]{4,}", text.lower())
         freq = {}
@@ -58,18 +63,63 @@ class FoxBrowser:
         ranked = sorted(freq.items(), key=lambda item: item[1], reverse=True)
         return [w for w, _ in ranked[:max_words]]
 
+    def read_direct_url(self, url: str) -> ResearchResult:
+        """Acessa e lê diretamente uma URL informada pelo usuário."""
+        normalized = url.strip()
+        if not normalized.startswith(("http://", "https://")):
+            normalized = "https://" + normalized
+
+        try:
+            html = self._http_get(normalized, timeout=10)
+            soup = BeautifulSoup(html, "html.parser")
+            title_tag = soup.find("title")
+            title = title_tag.get_text(" ", strip=True) if title_tag else normalized
+
+            paragraphs = [p.get_text(" ", strip=True) for p in soup.find_all("p")]
+            useful = [p for p in paragraphs if len(p) > 45][:4]
+            if not useful:
+                # Fallback para meta description ou textos de listas/cabeçalhos
+                meta = soup.find("meta", attrs={"name": "description"})
+                if meta and meta.get("content"):
+                    useful = [meta["content"].strip()]
+                else:
+                    headings = [h.get_text(" ", strip=True) for h in soup.find_all(["h1", "h2"])]
+                    useful = [h for h in headings if len(h) > 8][:4]
+
+            text = re.sub(r"\s+", " ", " ".join(useful)).strip()
+            text = re.sub(r"\[\d+\]", "", text)
+            summary = (text[:520] + "...") if len(text) > 520 else (text or f"Abri {normalized}, mas havia pouco texto legível.")
+            keywords = self._extract_keywords(f"{title} {summary}")
+            return ResearchResult(
+                query=normalized,
+                title=title,
+                url=normalized,
+                summary=summary,
+                keywords=keywords,
+            )
+        except Exception as exc:
+            return ResearchResult(
+                query=normalized,
+                title=f"Site: {normalized}",
+                url=normalized,
+                summary=f"Tentei abrir {normalized}, mas o site bloqueou ou demorou para responder ({exc}).",
+                keywords=self._extract_keywords(normalized),
+            )
+
     def search_and_read(self, query: str) -> ResearchResult:
-        """Busca um assunto na web (Wikipédia PT / DuckDuckGo) e lê o conteúdo principal."""
+        """Busca um assunto na web (ou lê URL direta se o texto contiver um link)."""
+        url_match = re.search(r"(https?://\S+|www\.\S+)", query.strip(), re.IGNORECASE)
+        if url_match:
+            return self.read_direct_url(url_match.group(1).rstrip(".,;!?"))
+
         encoded = urllib.parse.quote(query)
 
-        # 1. Tenta primeiro busca rápida na Wikipédia PT (limpa, rápida e rica em texto)
+        # 1. Tenta primeiro busca rápida na Wikipédia PT
         wiki_search_url = (
             f"https://pt.wikipedia.org/w/api.php?action=opensearch&search={encoded}"
             "&limit=1&namespace=0&format=json"
         )
         try:
-            import json
-
             data = json.loads(self._http_get(wiki_search_url, timeout=8))
             if len(data) >= 4 and data[1] and data[3]:
                 title = data[1][0]
@@ -108,7 +158,7 @@ class FoxBrowser:
         except Exception:
             pass
 
-        # 3. Fallback offline (caso esteja sem internet no momento)
+        # 3. Fallback offline
         google_url = f"https://www.google.com/search?q={encoded}"
         return ResearchResult(
             query=query,
@@ -128,7 +178,7 @@ class FoxBrowser:
         return (text[:520] + "...") if len(text) > 520 else text
 
     def open_in_browser(self, url: str) -> None:
-        """Abre a URL no navegador padrão do sistema (ou perfil Playwright se configurado)."""
+        """Abre a URL no navegador padrão do sistema."""
         target = url or "https://www.google.com"
         webbrowser.open(target)
 
@@ -149,8 +199,6 @@ class FoxBrowser:
                 page = context.pages[0] if context.pages else context.new_page()
                 page.goto(url)
                 page.wait_for_event("close", timeout=0)
-
-        import threading
 
         threading.Thread(target=_launch, daemon=True).start()
         return "Navegador dedicado da raposa aberto com perfil salvo."
