@@ -25,19 +25,20 @@ FURNITURE = {
     "pc": {"x": 115, "y": 150, "w": 120, "h": 85, "label": "PC (Pesquisa)"},
     "tv": {"x": 450, "y": 135, "w": 135, "h": 90, "label": "TV (YouTube)"},
     "cama": {"x": 110, "y": 370, "w": 130, "h": 85, "label": "Cama (Sono)"},
+    "caderno": {"x": 465, "y": 365, "w": 110, "h": 80, "label": "Caderno (Ideias)"},
     "centro": {"x": 320, "y": 290, "w": 40, "h": 40, "label": "Quarto"},
 }
 
-# Ciclo de energia e autonomia
+# Ciclo de energia e autonomia (ritmo humano + pausa automática no chat)
 ENERGY_MAX = 100.0
 ENERGY_MIN_TO_SLEEP = 20.0
 ENERGY_WAKE_THRESHOLD = 95.0
-ENERGY_DRAIN_PER_TICK = 0.35      # Gasto de energia acordada (a cada ciclo)
-ENERGY_RECOVER_PER_TICK = 1.60    # Recuperação dormindo
-BRAIN_TICK_SECONDS = 8.0          # Intervalo entre decisões autônomas
+ENERGY_DRAIN_PER_TICK = 0.35       # Gasto de energia acordada (por ciclo)
+ENERGY_RECOVER_PER_TICK = 1.60     # Recuperação dormindo
+BRAIN_TICK_SECONDS = 40.0          # Intervalo humano entre decisões autônomas
+CHAT_AUTONOMY_PAUSE_SECONDS = 60.0 # Pausa automática após você falar no chat
 
 # Integração opcional com LLM local (Ollama)
-# Se o Ollama não estiver rodando, a raposa usa o motor nativo em Python automaticamente.
 OLLAMA_URL = "http://localhost:11434/api/generate"
 OLLAMA_MODEL = "llama3.2"
-OLLAMA_TIMEOUT = 15
+OLLAMA_TIMEOUT = 20

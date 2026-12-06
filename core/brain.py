@@ -1,13 +1,15 @@
-"""Cérebro autônomo da Raposa Virtual: identidade fixa no Ollama, pensamentos reais e ações no quarto."""
+"""Cérebro autônomo da Raposa Virtual: ritmo humano, pausa no chat, caderno e ações no quarto."""
 
 import json
 import random
 import re
 import threading
+import time
 import urllib.request
 from typing import Dict, Optional
 
 from config import (
+    CHAT_AUTONOMY_PAUSE_SECONDS,
     ENERGY_DRAIN_PER_TICK,
     ENERGY_MAX,
     ENERGY_MIN_TO_SLEEP,
@@ -41,18 +43,26 @@ class FoxBrain:
         self.browser = FoxBrowser()
         self.tv = FoxTV()
         self._lock = threading.Lock()
+        self._last_user_chat_ts: float = 0.0
+
+    def is_chat_paused(self) -> bool:
+        """Retorna True se o usuário conversou recentemente e a autonomia está pausada."""
+        if self._last_user_chat_ts <= 0:
+            return False
+        return (time.monotonic() - self._last_user_chat_ts) < CHAT_AUTONOMY_PAUSE_SECONDS
 
     def _build_system_persona(self) -> str:
         """Define a identidade rígida no canal system do Ollama para evitar modo assistente."""
         return (
             f"Você é {self.state.name}, uma raposa virtual curiosa com cérebro em construção "
-            "que mora dentro de um quarto 2D (com um PC para pesquisar, uma TV para ver YouTube e uma cama).\n"
-            "REGRAS OBRIGATÓRIAS DE PERSONALIDADE:\n"
+            "que mora dentro de um quarto 2D (com um PC para pesquisar, uma TV para ver YouTube, "
+            "uma cama para dormir e um caderno para anotar ideias e coisas do dia a dia).\n"
+            "REGRAS OBRIGATÓRIAS:\n"
             "1. Você NÃO é um assistente de IA, NÃO é um chatbot, NÃO é terapeuta nem professor.\n"
             "2. NUNCA diga frases como 'estou aqui para ajudá-lo', 'como posso ajudar' ou 'vamos refletir juntos'.\n"
-            "3. Você é uma criatura com personalidade própria, gostos, preguiça, curiosidade e opiniões.\n"
+            "3. Você é uma criatura viva e curiosa com personalidade própria.\n"
             "4. Fale sempre em 1ª pessoa de forma curta, natural e espontânea em português do Brasil.\n"
-            "5. Quando perguntarem sobre suas dúvidas ou pensamentos, fale sobre o que VOCÊ realmente está pensando e pesquisando."
+            "5. Nunca repita exatamente a mesma resposta que você acabou de dar no chat."
         )
 
     # ---------- LLM Local Opcional (Ollama) ----------
@@ -67,7 +77,7 @@ class FoxBrain:
             "model": OLLAMA_MODEL,
             "prompt": prompt,
             "stream": False,
-            "options": {"temperature": 0.7},
+            "options": {"temperature": 0.75},
         }
         if system:
             body["system"] = system
@@ -118,8 +128,12 @@ class FoxBrain:
 
     # ---------- Ciclo de Energia e Autonomia ----------
     def tick_autonomy(self) -> None:
-        """Executa um passo de pensamento autônomo em segundo plano."""
+        """Executa um passo de pensamento autônomo em ritmo humano."""
         with self._lock:
+            # Pausa automática enquanto você conversa com ela no chat
+            if self.is_chat_paused() and self.state.activity != "sleeping":
+                return
+
             if self.state.activity == "sleeping":
                 self.state.energy = min(ENERGY_MAX, self.state.energy + ENERGY_RECOVER_PER_TICK * 3)
                 self.state.mood = "Descansando"
@@ -160,7 +174,7 @@ class FoxBrain:
 
             interests = self.memory.get_top_interests(limit=6)
             roll = random.random()
-            if interests and roll < 0.55:
+            if interests and roll < 0.45:
                 chosen = random.choices(
                     [i["topic"] for i in interests],
                     weights=[max(0.5, float(i["weight"])) for i in interests],
@@ -170,11 +184,47 @@ class FoxBrain:
                     self.watch_on_tv(chosen)
                 else:
                     self.research_on_pc(chosen)
-            elif roll < 0.80:
+            elif roll < 0.68:
                 topic = random.choice(self.STARTER_CURIOSITIES)
                 self.research_on_pc(topic)
+            elif roll < 0.90:
+                self.write_in_notebook()
             else:
                 self._reflect_quietly()
+
+    # ---------- Ação: Escrever no Caderno ----------
+    def write_in_notebook(self, topic_hint: str = "") -> str:
+        """Vai até o caderno no quarto e registra uma ideia ou anotação do dia a dia."""
+        self.go_to("caderno", "caderno")
+        self.state.mood = "Inspirada"
+        self.state.thought_bubble = "Anotando uma ideia no meu caderno..."
+        self.memory.save_state(self.state)
+
+        recent = self.memory.get_recent_thoughts(limit=4)
+        recent_txt = "\n".join(f"- {t['content']}" for t in recent) or "- Hoje comecei meu caderno."
+        interests = [i["topic"] for i in self.memory.get_top_interests(limit=4)]
+
+        prompt = (
+            f"Você foi até o seu caderno no quarto para escrever uma anotação pessoal do dia a dia.\n"
+            f"Assuntos que você tem pensado: {', '.join(interests) or 'a vida no quarto'}.\n"
+            f"Anotações recentes:\n{recent_txt}\n"
+            f"{f'Tema pedido pelo seu dono: {topic_hint}' if topic_hint else ''}\n"
+            "Escreva 1 ou 2 frases curtas em 1ª pessoa como uma anotação real de diário/caderno "
+            "(pode ser uma ideia, uma dúvida sobre o mundo ou algo do seu dia)."
+        )
+        note = self._ask_local_llm(prompt, system=self._build_system_persona())
+        if not note:
+            if topic_hint:
+                note = f"Anotei no caderno uma ideia sobre '{topic_hint}' para lembrar mais tarde."
+            elif interests:
+                note = f"Hoje fiquei pensando em '{interests[0]}' e resolvi registrar no meu caderno."
+            else:
+                note = "Meu caderno está aberto! Quero anotar tudo o que eu descobrir por aqui."
+
+        self.memory.add_thought(note, kind="caderno", source="Caderno")
+        self.state.thought_bubble = "Escrevi uma ideia no caderno!"
+        self.memory.save_state(self.state)
+        return note
 
     # ---------- Ação: Pesquisar no PC ----------
     def research_on_pc(self, query: str) -> str:
@@ -190,7 +240,7 @@ class FoxBrain:
 
         llm_conclusion = self._ask_local_llm(
             f"Você acabou de pesquisar '{query}' no seu PC e leu:\n'{result.summary}'\n"
-            "Escreva em 1 ou 2 frases curtas em 1ª pessoa o que você entendeu e que dúvida nova surgiu na sua cabeça.",
+            "Escreva em 1 ou 2 frases curtas em 1ª pessoa o que você entendeu e que dúvida nova surgiu.",
             system=self._build_system_persona(),
         )
         if llm_conclusion:
@@ -207,7 +257,7 @@ class FoxBrain:
         for kw in result.keywords[:2]:
             self.memory.reinforce_interest(kw, delta=0.35)
 
-        if result.keywords and random.random() < 0.5:
+        if result.keywords and random.random() < 0.45:
             spark = random.choice(result.keywords)
             self.memory.add_question(f"o que é {spark}", origin="pc")
 
@@ -243,7 +293,7 @@ class FoxBrain:
 
         self.memory.add_thought(thought, kind="pensamento", source=f"TV: {video.title}")
         self.memory.reinforce_interest(topic, delta=0.8, note=video.title)
-        if video.extracted_topics and random.random() < 0.45:
+        if video.extracted_topics and random.random() < 0.4:
             self.memory.add_question(video.extracted_topics[0], origin="tv")
 
         self.state.thought_bubble = f"Vendo '{video.title[:26]}' na TV..."
@@ -256,7 +306,7 @@ class FoxBrain:
         self.state.mood = "Atenta"
         self.state.current_video_title = ""
         self.state.thought_bubble = "Desliguei a TV. O que fazemos agora?"
-        self.memory.add_thought("Desliguei a TV para focar em outra coisa.", kind="pensamento", source="tv")
+        self.memory.add_thought("Desliguei a TV para focar em outra coisa.", kind="caderno", source="TV")
         self.memory.save_state(self.state)
 
     # ---------- Ação: Reflexão Silenciosa ----------
@@ -275,19 +325,20 @@ class FoxBrain:
 
     # ---------- Conversa, Comandos e Ponte de Ações ----------
     def handle_user_message(self, text: str) -> str:
-        """Processa mensagens do usuário conectando o Ollama ao quarto e aos pensamentos reais."""
+        """Processa mensagens do usuário pausando a autonomia para conversar com calma."""
         cleaned = text.strip()
         if not cleaned:
             return ""
 
         with self._lock:
+            self._last_user_chat_ts = time.monotonic()
             lower = cleaned.lower()
             self.memory.add_chat("voce", cleaned)
 
             # 1. Atalhos imediatos para comandos críticos
             if any(cmd in lower for cmd in ("para de ver tv", "desliga a tv", "sai da tv", "pare de ver tv")):
                 self.stop_tv()
-                reply = "Pronto! Desliguei a TV e saí da frente dela. O que você quer que eu faça agora?"
+                reply = "Pronto! Desliguei a TV e saí da frente dela. Pode falar comigo!"
                 self.memory.add_chat("raposa", reply)
                 return reply
 
@@ -304,7 +355,7 @@ class FoxBrain:
                 self.go_to("centro", "idle")
                 self.state.mood = "Curiosa"
                 self.state.thought_bubble = "Acordei! O que vamos fazer?"
-                reply = "Acordei! O que você quer que eu pesquise ou assista agora?"
+                reply = "Acordei! Estou aqui ouvindo você."
                 self.memory.add_chat("raposa", reply)
                 self.memory.save_state(self.state)
                 return reply
@@ -318,7 +369,7 @@ class FoxBrain:
                 self.memory.add_chat("raposa", reply)
                 return reply
 
-            # 3. Contexto completo: estado do quarto + pensamentos reais recentes + histórico do chat
+            # 3. Contexto completo para o Ollama decidir ação + resposta
             history = self.memory.get_chat_history(limit=8)
             history_txt = "\n".join(
                 f"{'Dono' if h['sender'] == 'voce' else self.state.name}: {h['message']}"
@@ -328,26 +379,26 @@ class FoxBrain:
             thoughts_txt = "\n".join(
                 f"- [{t['kind']}] {t['content']}" for t in recent_thoughts
             ) or "- Ainda estou formando meus primeiros pensamentos."
-
             interests = [i["topic"] for i in self.memory.get_top_interests(limit=4)]
 
             prompt = (
                 f"Estado no quarto: atividade={self.state.activity}, humor={self.state.mood}, "
                 f"energia={int(self.state.energy)}%, pagina_pc='{self.state.current_page_title}', "
                 f"tv_atual='{self.state.current_video_title}'.\n"
-                f"Seus pensamentos e dúvidas reais mais recentes:\n{thoughts_txt}\n\n"
+                f"Seus pensamentos e anotações recentes no caderno:\n{thoughts_txt}\n\n"
                 f"Tópicos que você já estudou: {', '.join(interests) or 'nenhum ainda'}.\n"
-                f"Conversa recente com seu criador/dono:\n{history_txt or '(início da conversa)'}\n\n"
+                f"Conversa recente:\n{history_txt or '(início da conversa)'}\n\n"
                 f"Nova fala do seu dono: \"{cleaned}\"\n\n"
-                "Responda em JSON válido exatamente neste formato:\n"
-                '{"acao": "nenhuma | ir_pc | ir_tv | parar_tv | dormir | acordar", '
-                '"alvo": "assunto curto para pesquisar/assistir se acao for ir_pc ou ir_tv, senao vazio", '
-                '"resposta": "sua fala em 1ª pessoa como a raposa George (NUNCA aja como assistente ou terapeuta)"}\n'
+                "Responda APENAS com um objeto JSON válido contendo as chaves 'acao', 'alvo' e 'resposta'.\n"
+                "Valores permitidos para 'acao': nenhuma, ir_pc, ir_tv, ir_caderno, parar_tv, dormir, acordar.\n"
+                "Exemplo de formato: {\"acao\": \"nenhuma\", \"alvo\": \"\", \"resposta\": \"Oi! Estava pensando nisso agora mesmo.\"}\n"
                 "Regras:\n"
-                "- Se ele perguntar sobre suas dúvidas ou pensamentos, responda contando uma dúvida SUA de verdade com base nos seus pensamentos recentes.\n"
-                "- Se ele mandar pesquisar, estudar ou ir ao PC, use acao='ir_pc' e preencha 'alvo'.\n"
-                "- Se ele mandar ver TV, use acao='ir_tv' e preencha 'alvo'.\n"
-                "- Se ele mandar parar de ver TV, use acao='parar_tv'."
+                "- Para 'resposta', escreva sua fala real em 1ª pessoa como a raposa (NUNCA copie exemplos nem diga que é assistente).\n"
+                "- Se ele mandar anotar ou escrever no caderno, use acao='ir_caderno'.\n"
+                "- Se ele mandar pesquisar, estudar ou ir ao PC, use acao='ir_pc' e coloque o assunto em 'alvo'.\n"
+                "- Se ele mandar ver TV, use acao='ir_tv' e coloque o assunto em 'alvo'.\n"
+                "- Se ele mandar parar de ver TV, use acao='parar_tv'.\n"
+                "- Se for conversa normal, use acao='nenhuma' e responda de forma diferente da sua última fala."
             )
 
             raw_llm = self._ask_local_llm(
@@ -360,7 +411,11 @@ class FoxBrain:
             if parsed:
                 acao = parsed["acao"]
                 alvo = parsed["alvo"]
-                reply = parsed["resposta"] or "Entendido!"
+                reply = parsed["resposta"] or "Entendi!"
+
+                # Proteção contra eco literal de instrução
+                if "sua fala" in reply.lower() or "raposa george" in reply.lower():
+                    reply = "Estou te ouvindo! Fiquei curiosa com o que você falou."
 
                 if acao == "ir_pc" and alvo:
                     conclusion = self.research_on_pc(alvo)
@@ -370,6 +425,11 @@ class FoxBrain:
                 if acao == "ir_tv" and alvo:
                     thought = self.watch_on_tv(alvo)
                     final_reply = f"{reply}\n\n[Na TV] {thought}"
+                    self.memory.add_chat("raposa", final_reply)
+                    return final_reply
+                if acao == "ir_caderno":
+                    note = self.write_in_notebook(alvo)
+                    final_reply = f"{reply}\n\n[No Caderno] {note}"
                     self.memory.add_chat("raposa", final_reply)
                     return final_reply
                 if acao == "parar_tv":
@@ -413,6 +473,12 @@ class FoxBrain:
                 topic = pc_match.group(1).strip(" .,!?")
                 conclusion = self.research_on_pc(topic)
                 reply = f"Fui para o PC pesquisar '{topic}'. {conclusion}"
+                self.memory.add_chat("raposa", reply)
+                return reply
+
+            if any(cmd in lower for cmd in ("caderno", "anota", "escreve")):
+                note = self.write_in_notebook(cleaned)
+                reply = f"Fui até o meu caderno e escrevi: {note}"
                 self.memory.add_chat("raposa", reply)
                 return reply
 

@@ -1,9 +1,9 @@
-"""Janela principal integrando Quarto 2D, Pensamentos, Interesses, Chat e popups do PC/TV."""
+"""Janela principal integrando Quarto 2D (com Caderno), Interesses, Chat e popups do PC/TV."""
 
 import threading
 import time
 import tkinter as tk
-from tkinter import simpledialog, ttk, messagebox
+from tkinter import messagebox, simpledialog, ttk
 
 from config import APP_TITLE, BRAIN_TICK_SECONDS, FPS_MS, WINDOW_HEIGHT, WINDOW_WIDTH
 from core.brain import FoxBrain
@@ -30,7 +30,6 @@ class FoxAppWindow:
         self._refresh_panels()
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
 
-        # Inicia loop de animação 2D e thread de autonomia
         self._schedule_animation()
         self._start_autonomy_thread()
 
@@ -39,7 +38,6 @@ class FoxAppWindow:
         if saved:
             return saved
 
-        # Primeiro acesso: cria um novo cérebro
         self.root.withdraw()
         name = simpledialog.askstring(
             "Nova Raposa",
@@ -58,9 +56,9 @@ class FoxAppWindow:
         state = FoxState(name=name.strip(), email=email.strip())
         self.memory.save_state(state)
         self.memory.add_thought(
-            f"Olá! Eu sou {state.name}. Meu cérebro acabou de ser criado e estou pronta para explorar!",
-            kind="pensamento",
-            source="nascimento",
+            f"Olá! Eu sou {state.name}. Meu cérebro e meu caderno acabaram de ser criados!",
+            kind="caderno",
+            source="Caderno",
         )
         return state
 
@@ -99,7 +97,6 @@ class FoxAppWindow:
         self.lbl_energy = tk.Label(energy_row, text="100%", bg="#1f2937", fg="#fde68a", font=("Segoe UI", 9, "bold"))
         self.lbl_energy.pack(side=tk.LEFT)
 
-        # Botões rápidos
         actions = tk.Frame(status_bar, bg="#1f2937")
         actions.pack(fill=tk.X, pady=(8, 0))
         tk.Button(
@@ -126,9 +123,9 @@ class FoxAppWindow:
         ).pack(side=tk.LEFT, padx=(0, 6))
         tk.Button(
             actions,
-            text="Pensar Agora",
-            command=self._trigger_thought_now,
-            bg="#ea580c",
+            text="Abrir Caderno",
+            command=self._open_notebook_window,
+            bg="#d97706",
             fg="#ffffff",
             relief=tk.FLAT,
             padx=8,
@@ -142,47 +139,18 @@ class FoxAppWindow:
             on_click_pc=self._open_pc_window,
             on_click_tv=self._open_tv_window,
             on_click_bed=self._toggle_sleep,
+            on_click_notebook=self._open_notebook_window,
         )
         self.room.pack()
 
-        # ---------- Coluna Direita: Abas (Pensamentos, Interesses, Chat) ----------
+        # ---------- Coluna Direita: Abas (Interesses e Chat — sem aba de Pensamentos) ----------
         right = tk.Frame(container, bg="#111827")
         right.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
 
         notebook = ttk.Notebook(right)
         notebook.pack(fill=tk.BOTH, expand=True)
 
-        # Aba 1: Pensamentos e Conclusões
-        tab_thoughts = tk.Frame(notebook, bg="#1f2937")
-        notebook.add(tab_thoughts, text="Pensamentos & Conclusões")
-        self.txt_thoughts = tk.Text(
-            tab_thoughts,
-            bg="#0f172a",
-            fg="#e2e8f0",
-            font=("Segoe UI", 10),
-            wrap=tk.WORD,
-            state=tk.DISABLED,
-            padx=10,
-            pady=10,
-        )
-        self.txt_thoughts.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
-
-        # Aba 2: Interesses Emergentes
-        tab_interests = tk.Frame(notebook, bg="#1f2937")
-        notebook.add(tab_interests, text="Interesses (Cérebro)")
-        self.txt_interests = tk.Text(
-            tab_interests,
-            bg="#0f172a",
-            fg="#fde68a",
-            font=("Consolas", 10),
-            wrap=tk.WORD,
-            state=tk.DISABLED,
-            padx=10,
-            pady=10,
-        )
-        self.txt_interests.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
-
-        # Aba 3: Chat e Comandos
+        # Aba 1: Chat e Comandos
         tab_chat = tk.Frame(notebook, bg="#1f2937")
         notebook.add(tab_chat, text="Conversar / Mandar Fazer")
         self.txt_chat = tk.Text(
@@ -221,6 +189,21 @@ class FoxAppWindow:
             cursor="hand2",
         ).pack(side=tk.LEFT)
 
+        # Aba 2: Interesses Emergentes
+        tab_interests = tk.Frame(notebook, bg="#1f2937")
+        notebook.add(tab_interests, text="Interesses (Cérebro)")
+        self.txt_interests = tk.Text(
+            tab_interests,
+            bg="#0f172a",
+            fg="#fde68a",
+            font=("Consolas", 10),
+            wrap=tk.WORD,
+            state=tk.DISABLED,
+            padx=10,
+            pady=10,
+        )
+        self.txt_interests.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
+
     # ---------- Loops e Threads ----------
     def _schedule_animation(self) -> None:
         if not self._running:
@@ -245,26 +228,14 @@ class FoxAppWindow:
 
     # ---------- Atualizações de UI ----------
     def _update_status_bar(self) -> None:
+        pause_tag = "  |  [Ouvindo você]" if self.brain.is_chat_paused() and self.state.activity != "sleeping" else ""
         self.lbl_status.config(
-            text=f"{self.state.name}  |  Humor: {self.state.mood}  |  Atividade: {self.state.activity.upper()}"
+            text=f"{self.state.name}  |  Humor: {self.state.mood}  |  Atividade: {self.state.activity.upper()}{pause_tag}"
         )
         self.energy_bar["value"] = self.state.energy
         self.lbl_energy.config(text=f"{int(self.state.energy)}%")
 
     def _refresh_panels(self) -> None:
-        # Pensamentos
-        thoughts = self.memory.get_recent_thoughts(limit=40)
-        self.txt_thoughts.config(state=tk.NORMAL)
-        self.txt_thoughts.delete("1.0", tk.END)
-        for item in thoughts:
-            tag = item["kind"].upper()
-            src = f" ({item['source']})" if item["source"] else ""
-            self.txt_thoughts.insert(
-                tk.END,
-                f"[{item['created_at']}] [{tag}]{src}\n{item['content']}\n\n",
-            )
-        self.txt_thoughts.config(state=tk.DISABLED)
-
         # Interesses
         interests = self.memory.get_top_interests(limit=20)
         self.txt_interests.config(state=tk.NORMAL)
@@ -272,7 +243,7 @@ class FoxAppWindow:
         if not interests:
             self.txt_interests.insert(
                 tk.END,
-                "Ainda construindo interesses...\nConverse com a raposa ou deixe ela pesquisar no PC e assistir à TV.",
+                "Ainda construindo interesses...\nConverse com a raposa ou deixe ela explorar no PC e na TV.",
             )
         else:
             self.txt_interests.insert(tk.END, "INTERESSES EMERGENTES (peso no cérebro)\n" + "=" * 44 + "\n\n")
@@ -315,15 +286,43 @@ class FoxAppWindow:
             self.brain.handle_user_message("dorme")
         self._refresh_panels()
 
-    def _trigger_thought_now(self) -> None:
-        threading.Thread(
-            target=lambda: (self.brain.tick_autonomy(), self.root.after(0, self._refresh_panels)),
-            daemon=True,
-        ).start()
-
     def _open_persistent_browser(self) -> None:
         msg = self.brain.browser.open_persistent_profile("https://accounts.google.com")
         messagebox.showinfo("Navegador da Raposa", msg)
+
+    def _open_notebook_window(self) -> None:
+        win = tk.Toplevel(self.root)
+        win.title(f"Caderno de {self.state.name} — Ideias & Dia a Dia")
+        win.geometry("620x460")
+        win.configure(bg="#1c1917")
+
+        tk.Label(
+            win,
+            text=f"Anotações, ideias e descobertas de {self.state.name}",
+            bg="#1c1917",
+            fg="#fde68a",
+            font=("Segoe UI", 11, "bold"),
+        ).pack(anchor="w", padx=14, pady=(14, 6))
+
+        box = tk.Text(
+            win,
+            bg="#fefce8",
+            fg="#1e293b",
+            font=("Segoe UI", 10),
+            wrap=tk.WORD,
+            padx=12,
+            pady=12,
+        )
+        entries = self.memory.get_recent_thoughts(limit=80)
+        if not entries:
+            box.insert("1.0", "O caderno ainda está em branco...")
+        else:
+            for item in entries:
+                tag = item["kind"].upper()
+                src = f" ({item['source']})" if item["source"] else ""
+                box.insert(tk.END, f"[{item['created_at']}] [{tag}]{src}\n{item['content']}\n\n")
+        box.config(state=tk.DISABLED)
+        box.pack(fill=tk.BOTH, expand=True, padx=14, pady=(0, 14))
 
     def _open_pc_window(self) -> None:
         win = tk.Toplevel(self.root)
